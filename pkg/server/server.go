@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -71,14 +72,13 @@ func (s *Server) Addr() string {
 	return s.httpServer.Addr
 }
 
-// Start begins listening and blocks until an OS interrupt signal (SIGINT/SIGTERM) is received,
-// shutting down gracefully with a 10-second timeout.
-func (s *Server) Start() error {
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
-
+// Run starts the HTTP server and blocks until the provided context is canceled.
+// Once canceled, it gracefully shuts down the server allowing in-flight requests 10 seconds to complete.
+func (s *Server) Run(ctx context.Context) error {
 	serverErr := make(chan error, 1)
+
 	go func() {
+		slog.Info("server listening", "addr", "http://localhost"+s.httpServer.Addr)
 		if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
@@ -86,12 +86,20 @@ func (s *Server) Start() error {
 
 	select {
 	case err := <-serverErr:
-		return fmt.Errorf("server: %w", err)
-	case <-shutdown:
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		return fmt.Errorf("server listen error: %w", err)
+	case <-ctx.Done():
+		slog.Info("shutdown signal received, gracefully draining active connections...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return s.httpServer.Shutdown(ctx)
+		return s.httpServer.Shutdown(shutdownCtx)
 	}
+}
+
+// Start begins listening and blocks until an OS interrupt signal (SIGINT/SIGTERM) is received.
+func (s *Server) Start() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return s.Run(ctx)
 }
 
 // Shutdown gracefully terminates the server using the provided context.

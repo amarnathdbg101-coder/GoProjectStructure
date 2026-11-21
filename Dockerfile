@@ -2,12 +2,10 @@
 # Stage 1: Build binary
 FROM golang:alpine AS builder
 
-# Enable automatic Go toolchain switching if required by go.mod
 ENV GOTOOLCHAIN=auto
-
 WORKDIR /app
 
-# Install git and certificates
+# Install ca-certificates and git
 RUN apk add --no-cache git ca-certificates tzdata
 
 COPY go.mod go.sum ./
@@ -15,7 +13,7 @@ RUN go mod download
 
 COPY . .
 
-# Build stripped binary
+# Build stripped binaries for api, migrate, and seed
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/api ./cmd/api
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/migrate ./cmd/migrate
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/seed ./cmd/seed
@@ -29,11 +27,11 @@ WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
 
-# Copy compiled binaries
+# Copy compiled binaries and migrations
 COPY --from=builder /app/bin/api /app/bin/api
 COPY --from=builder /app/bin/migrate /app/bin/migrate
 COPY --from=builder /app/bin/seed /app/bin/seed
-COPY --from=builder /app/internal/migration /app/internal/migration
+COPY --from=builder /app/migrations /app/migrations
 COPY --from=builder /app/.env.example /app/.env.example
 
 EXPOSE 8080

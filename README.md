@@ -1,126 +1,139 @@
-# 🚀 GoProjectStructure (Minimal Clean Architecture Starter)
+# 🚀 Go Clean Architecture Starter Kit (Production-Ready & Minimal)
 
-A lightweight, unopinionated **Go Clean Architecture Starter Kit & Library** designed for building fast, maintainable backend services and REST APIs in Go.
+A lightweight, high-performance **Go Clean Architecture Starter Kit** built on **Go Standard Library**, **Chi Router**, and **native PostgreSQL driver (`github.com/jackc/pgx/v5`)**.
 
-Zero bloat. Zero duplicate loggers, hardcoded configs, or redundant middlewares. Built specifically to be composed with your modular library collection (`C:\Library` / `@amarnathdbg101-coder/go/...`).
-
----
-
-## 🎯 Philosophy
-
-- **Zero Bloat**: No hardcoded Zap, no hardcoded Godotenv, no hardcoded database drivers, no hardcoded migrations.
-- **Unopinionated**: You pick your database (`pgx`, `database/sql`, `mongo`), your logger (`go-colorlog`, `slog`), your config (`go-env`), and your auth (`go-jwt`).
-- **Clean Contracts**: Provides clean abstractions for Domain, Service, Repository, and Transport layers.
-- **Production Server Lifecycle**: Built-in graceful HTTP server runner (`server.New(handler)`) with context-aware signal trapping (SIGINT / SIGTERM).
-- **Uniform Responses**: Standardized JSON response envelope (`response.Success`, `response.Error`, `response.Created`).
+Zero unnecessary bloat. Zero heavy ORMs. Pure idiomatic Go with clean layered boundaries (Handler ➔ Service ➔ Repository ➔ PostgreSQL via native `pgxpool.Pool`).
 
 ---
 
-## 📁 Architecture Overview
+## 🏛️ Clean 3-Tier Layered Architecture
 
+```text
+[ Client (Flutter / Mobile / Web) ]
+                 │
+                 ▼
+     [ Middlewares ] ────► RequestID, RealIP, CORS, RateLimiter, JWT Auth, Logger, Recoverer
+                 │
+                 ▼
+       [ Handler Layer ]  ───► JSON Decode (Max 1MB), DTO validation, Uniform JSON responses
+                 │
+                 ▼
+       [ Service Layer ]  ───► Business Rules, Bcrypt Password Hashing, JWT Issuance
+                 │
+                 ▼
+     [ Repository Layer ] ───► Parameterized SQL Queries ($1, $2), Transactions (WithTx)
+                 │
+                 ▼
+    [ PostgreSQL Database ] ── Connection Pool (*pgxpool.Pool)
 ```
+
+---
+
+## 📁 Directory Structure
+
+```text
 GoProjectStructure/
 ├── cmd/
-│   └── api/
-│       └── main.go          # Minimal runnable server entrypoint
+│   ├── api/main.go              # Application entrypoint & graceful shutdown
+│   ├── migrate/main.go          # Database migration CLI runner (version-tracked via schema_migrations)
+│   └── seed/main.go             # Database initial admin seeder CLI
 ├── internal/
-│   ├── domain/              # Business entities & error definitions (pure Go)
-│   ├── repository/          # Storage interface contracts
-│   ├── service/             # Business logic interface contracts
-│   └── handler/
-│       └── router.go        # Chi router setup without hardcoded bloat
-├── response/
-│   ├── response.go          # Standard JSON API envelopes (Success, Error, Message)
-│   └── response_test.go     # Unit tests
-├── server/
-│   ├── server.go            # Production HTTP server runner with Graceful Shutdown
-│   └── server_test.go       # Unit tests
-├── go.mod                   # Zero bloat (only go-chi/chi/v5)
-└── README.md
+│   ├── config/config.go         # Type-safe environment loader with automatic .env file reading
+│   ├── database/
+│   │   ├── database.go          # Native pgxpool.Pool connection setup
+│   │   └── tx.go                # Atomic transaction helper (WithTx) & advisory lock
+│   ├── domain/
+│   │   ├── user.go              # Pure business entities & DTOs (Register, Login, Response)
+│   │   └── errors.go            # Domain business errors (ErrUserNotFound, ErrInvalidCredentials)
+│   ├── repository/
+│   │   └── user_repository.go   # Pure parameterized SQL queries with pgxpool.Pool
+│   ├── service/
+│   │   └── user_service.go      # Business logic orchestration, bcrypt hashing & JWT login
+│   ├── handler/
+│   │   ├── router.go            # Chi router hub & /health probe
+│   │   └── user_handler.go      # HTTP controllers (Register, Login, Me, GetByID, List)
+│   └── middleware/
+│       ├── cors.go              # Zero-dependency CORS for Flutter/Web integration
+│       ├── ratelimit.go         # In-memory token-bucket rate limiter per IP
+│       └── auth.go              # JWT Bearer token authentication guard
+├── pkg/
+│   ├── jwt/                     # Zero-dependency HMAC-SHA256 JWT generator & validator
+│   ├── response/                # Standard JSON envelopes & safe MaxBytesReader JSON decoder
+│   └── server/                  # Context-aware HTTP server lifecycle runner
+├── migrations/                  # Versioned SQL migrations
+│   ├── 000001_create_users_table.up.sql
+│   └── 000001_create_users_table.down.sql
+├── scripts/
+│   ├── new-resource.bat         # 1-Click resource generator: .\scripts\new-resource.bat Product
+│   └── new-resource.ps1         # PowerShell generator engine
+├── Dockerfile                   # Multi-stage minimal Alpine production container
+├── docker-compose.yml           # PostgreSQL 16 + Backend container composition
+└── .env.example                 # Environment variables template
 ```
 
 ---
 
 ## ⚡ Quick Start
 
-### 1. Installation
-
+### 1. Start PostgreSQL (Docker)
 ```bash
-go get github.com/amarnathdbg101-coder/GoProjectStructure@latest
+docker compose up -d postgres
 ```
 
-Or clone directly as a project starter template:
+### 2. Run Database Migrations
 ```bash
-git clone git@github.com:amarnathdbg101-coder/GoProjectStructure.git my-project
-cd my-project
+go run ./cmd/migrate up
 ```
 
-### 2. Plug in Your Modular Libraries
-
-Compose your project using your specialized libraries:
-
-```go
-package main
-
-import (
-	"log"
-	"net/http"
-
-	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/handler"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/response"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/server"
-	"github.com/go-chi/chi/v5"
-
-	// Your custom library collection from C:\Library:
-	// "github.com/amarnathdbg101-coder/go/go-colorlog"
-	// "github.com/amarnathdbg101-coder/go/go-env"
-	// "github.com/amarnathdbg101-coder/go/go-cors"
-	// "github.com/amarnathdbg101-coder/go/go-shutdown"
-	// "github.com/amarnathdbg101-coder/go/go-jwt"
-	// "github.com/amarnathdbg101-coder/go/go-tinylfu"
-)
-
-func main() {
-	// 1. Initialize lightweight router
-	r := handler.NewRouter()
-
-	// 2. Mount domain routes
-	r.Route("/api/v1", func(api chi.Router) {
-		api.Get("/welcome", func(w http.ResponseWriter, r *http.Request) {
-			response.Success(w, "Welcome to Go Clean Architecture!", map[string]string{
-				"version": "1.0.0",
-			})
-		})
-	})
-
-	// 3. Start server with automatic graceful shutdown
-	srv := server.New(r, server.Config{
-		Port: "8080",
-	})
-
-	log.Printf("Server listening on http://localhost%s", srv.Addr())
-	if err := srv.Start(); err != nil {
-		log.Fatalf("Server stopped: %v", err)
-	}
-}
+### 3. Seed Default Admin User
+```bash
+go run ./cmd/seed
 ```
+* Default credentials:
+  * **Email:** `admin@example.com`
+  * **Password:** `Admin@123456`
 
-### 3. Run the Server
-
+### 4. Run the API Server
 ```bash
 go run ./cmd/api
+# Or on Windows:
+.\run-backend.bat
 ```
 
 ---
 
-## 🧪 Testing
+## 📡 API Endpoints
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/health` | Public | Liveness, server uptime & DB ping latency probe |
+| `GET` | `/api/v1/welcome` | Public | API greeting |
+| `POST` | `/api/v1/users/register` | Public | Register user (`email`, `password`, `full_name`) |
+| `POST` | `/api/v1/users/login` | Public | Login with email & password, returns JWT token |
+| `GET` | `/api/v1/users/me` | 🔒 **Bearer JWT** | Get current logged-in user profile |
+| `GET` | `/api/v1/users` | Public | List users with pagination (`?page=1&limit=10`) |
+| `GET` | `/api/v1/users/{id}` | Public | Get user by ID |
+
+---
+
+## ⚡ 1-Click Resource Generator (Scaffolder)
+
+Naya feature (e.g. `Product`, `Order`, `Todo`) 2 second me scaffold karne ke liye:
+
+```powershell
+.\scripts\new-resource.bat Product
+```
+Ye command automatically generate kar degi:
+1. `internal/domain/product.go`
+2. `internal/repository/product_repository.go`
+3. `internal/service/product_service.go`
+4. `internal/handler/product_handler.go`
+5. `migrations/<timestamp>_create_products_table.up.sql` & `.down.sql`
+
+---
+
+## 🧪 Run Tests
 
 ```bash
 go test -v ./...
 ```
-
----
-
-## 📄 License
-
-MIT License. Crafted with clean architecture principles.

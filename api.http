@@ -1,0 +1,46 @@
+### ==============================================================================
+### Go Backend REST API Client (VS Code / Cursor / JetBrains REST Client)
+### Click "Send Request" above any request to execute it immediately.
+### ==============================================================================
+
+@baseUrl = http://localhost:8080
+
+### 1. Health & Readiness Probe (Returns server uptime & DB ping latency)
+GET {{baseUrl}}/health
+
+### 2. API Greeting
+GET {{baseUrl}}/api/v1/welcome
+
+### 3. Register New User
+POST {{baseUrl}}/api/v1/users/register
+Content-Type: application/json
+
+{
+  "email": "user@example.com",
+  "password": "mypassword123",
+  "full_name": "Siddharth Verma",
+  "role": "user"
+}
+
+### 4. Login User (Captures JWT Token Automatically)
+# @name loginRequest
+POST {{baseUrl}}/api/v1/users/login
+Content-Type: application/json
+
+{
+  "email": "user@example.com",
+  "password": "mypassword123"
+}
+
+### Read captured token from login response
+@authToken = {{loginRequest.response.body.data.token}}
+
+### 5. Get Protected Profile (Requires JWT Bearer Token)
+GET {{baseUrl}}/api/v1/users/me
+Authorization: Bearer {{authToken}}
+
+### 6. List Paginated Users
+GET {{baseUrl}}/api/v1/users?page=1&limit=10
+
+### 7. Get User by ID
+GET {{baseUrl}}/api/v1/users/1

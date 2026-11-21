@@ -1,0 +1,40 @@
+# AI Coding Guidelines for GoProjectStructure
+# This file guides AI agents (Cursor, Copilot, Claude Code, Antigravity) to write 100% compliant code.
+
+## 🏛️ Architecture Rules (Strict 3-Tier Layering)
+1. **Request Flow:** Route -> Handler -> Service -> Repository -> PostgreSQL (*pgxpool.Pool).
+   - Handlers NEVER call repositories or database queries directly.
+   - Repositories NEVER handle HTTP requests or JSON serialization.
+   - Services contain core business logic, hashing, and token handling.
+
+2. **Domain & DTOs (`internal/domain/<entity>.go`):**
+   - Define database struct, request payload DTOs, and client-safe response DTOs together.
+   - Use `validate:"..."` tags from `github.com/go-playground/validator/v10`:
+     - `validate:"required,email"`
+     - `validate:"required,min=6"`
+   - Always implement `Validate() error` using `validator.ValidateStruct(r)`.
+
+3. **Database Operations (`internal/repository/<entity>_repository.go`):**
+   - Use native `*pgxpool.Pool` from `github.com/jackc/pgx/v5/pgxpool`.
+   - Never use `database/sql` or heavy ORMs (no GORM).
+   - Always use parameterized queries (`$1, $2`) to prevent SQL injection.
+   - Check not-found errors using `errors.Is(err, pgx.ErrNoRows)` and return domain errors (e.g. `domain.ErrUserNotFound`).
+   - Use `database.WithTx(ctx, pool, func(tx pgx.Tx) error { ... })` for multi-statement atomic transactions.
+
+4. **HTTP Handlers (`internal/handler/<entity>_handler.go`):**
+   - Safe body parsing: Always use `response.DecodeJSON(w, r, &req, 1048576)`.
+   - Uniform response envelopes: Always return:
+     - `response.Success(w, "message", data)` (200 OK)
+     - `response.Created(w, "message", data)` (201 Created)
+     - `response.Error(w, http.Status..., "error message")` (4xx / 5xx)
+     - On validation error: return HTTP 422 with `valErr.Errors` details.
+
+5. **Authentication & Security:**
+   - Sign/validate JWT using `pkg/jwt.Generate(...)` and `pkg/jwt.Validate(...)`.
+   - Protect private routes using `middleware.RequireAuth(cfg.JWTSecret)`.
+   - Extract user identity via `middleware.GetUserID(r.Context())`.
+
+6. **Testing & Code Standards:**
+   - Run tests: `go test -v ./...`
+   - Run vet: `go vet ./...`
+   - All exported functions and structs must have doc comments.

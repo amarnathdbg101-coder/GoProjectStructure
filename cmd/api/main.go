@@ -1,37 +1,70 @@
-// Minimal Go Clean Architecture Starter Demo
+// Package main is the entrypoint for the Go Clean Architecture backend application.
 package main
 
 import (
-	"log"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 
+	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/config"
+	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/database"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/handler"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/response"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/server"
-	"github.com/go-chi/chi/v5"
+	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/server"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
-	// 1. Initialize clean router
-	r := handler.NewRouter()
+	// Configure modern structured logging
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+	slog.SetDefault(logger)
 
-	// 2. Mount domain routes (Example: /api/v1/welcome)
-	r.Route("/api/v1", func(api chi.Router) {
-		api.Get("/welcome", func(w http.ResponseWriter, r *http.Request) {
-			response.Success(w, "Welcome to Go Clean Architecture!", map[string]string{
-				"starter": "GoProjectStructure",
-				"version": "v1.0.0",
-			})
-		})
-	})
+	slog.Info("bootstrapping Go Clean Architecture API Server...")
 
-	// 3. Initialize and start HTTP server with graceful shutdown
-	srv := server.New(r, server.Config{
-		Port: "8080",
-	})
+	// 1. Load configuration from environment
+	cfg := config.Load()
+	slog.Info("configuration loaded", "env", cfg.Env, "port", cfg.Port)
 
-	log.Printf("Starting server on http://localhost%s ...", srv.Addr())
-	if err := srv.Start(); err != nil {
-		log.Fatalf("Server stopped with error: %v", err)
+	// 2. Initialize native PostgreSQL connection pool via github.com/jackc/pgx/v5
+	var pool *pgxpool.Pool
+	connectedPool, err := database.Connect(cfg)
+	if err != nil {
+		slog.Warn("could not connect to PostgreSQL", "error", err)
+		slog.Warn("server will run with database endpoints disabled")
+		slog.Info("hint: run 'docker compose up -d' or verify DATABASE_URL to enable full features")
+	} else {
+		pool = connectedPool
+		defer pool.Close()
 	}
+
+	// 3. Initialize HTTP router with dependencies
+	r := handler.NewRouter(handler.RouterDeps{
+		Pool:   pool,
+		Config: cfg,
+	})
+
+	// 4. Initialize HTTP server with configured timeouts
+	srv := server.New(r, server.Config{
+		Port:         cfg.Port,
+		ReadTimeout:  cfg.ReadTimeout,
+		WriteTimeout: cfg.WriteTimeout,
+		IdleTimeout:  cfg.IdleTimeout,
+	})
+
+	// 5. Setup context-aware OS interrupt signal trapping (Ctrl+C / SIGINT / SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// 6. Run server and wait for graceful shutdown
+	if err := srv.Run(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("server terminated with error", "err", err)
+		os.Exit(1)
+	}
+
+	slog.Info("server stopped cleanly.")
 }
