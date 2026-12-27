@@ -8,8 +8,6 @@ COPY --from=gox validx /workspace/Library/validx
 COPY --from=gox dbx /workspace/Library/dbx
 COPY --from=gox httpx /workspace/Library/httpx
 COPY --from=gox mwx /workspace/Library/mwx
-COPY --from=gox obsx /workspace/Library/obsx
-COPY --from=gox docx /workspace/Library/docx
 COPY go.mod go.sum ./
 RUN go mod download
 

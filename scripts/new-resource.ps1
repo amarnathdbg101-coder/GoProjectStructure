@@ -41,14 +41,14 @@ try {
         }
     }
 
-    $RouterPath = "internal\handler\router.go"
+    $RouterPath = "internal\routes\router.go"
     $RouterContent = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $RouterPath))
     $Marker = "`t`t// generated resource registrations"
     if (-not $RouterContent.Contains($Marker)) {
         throw "Could not find the resource registration marker in $RouterPath."
     }
-    $Registration = "register${PascalName}Routes"
-    if ($RouterContent.Contains("$Registration(mux,")) {
+    $Registration = "Register${PascalName}Routes"
+    if ($RouterContent.Contains("handler.$Registration(mux,")) {
         throw "Routes for $PascalName are already registered."
     }
 
@@ -239,7 +239,7 @@ func New__NAME__Handler(svc __SERVICE_TYPE__) *__NAME__Handler {
 	return &__NAME__Handler{service: svc}
 }
 
-func register__NAME__Routes(mux *http.ServeMux, db *sql.DB, jwtSecret string) {
+func Register__NAME__Routes(mux *http.ServeMux, db *sql.DB, jwtSecret string) {
 	repo := repository.New__NAME__Repository(db)
 	svc := service.New__NAME__Service(repo)
 	h := New__NAME__Handler(svc)
@@ -355,7 +355,7 @@ CREATE TABLE IF NOT EXISTS $PluralName (
     foreach ($File in $GeneratedFiles) {
         [IO.File]::WriteAllText((Join-Path $ProjectRoot $File.Path), $File.Content, $UTF8NoBOM)
     }
-    $RouteLine = "`t`t$Registration(mux, deps.DB, deps.Config.JWTSecret.Reveal())"
+    $RouteLine = "`t`thandler.$Registration(mux, db, cfg.JWTSecret.Reveal())"
     [IO.File]::WriteAllText(
         (Join-Path $ProjectRoot $RouterPath),
         $RouterContent.Replace($Marker, "$RouteLine`r`n$Marker"),

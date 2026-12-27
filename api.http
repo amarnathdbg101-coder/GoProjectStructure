@@ -8,10 +8,7 @@
 ### 1. Health & Readiness Probe (Returns server uptime & DB ping latency)
 GET {{baseUrl}}/health
 
-### 2. API Greeting
-GET {{baseUrl}}/api/v1/welcome
-
-### 3. Register New User
+### 2. Register New User
 POST {{baseUrl}}/api/v1/users/register
 Content-Type: application/json
 
@@ -21,7 +18,7 @@ Content-Type: application/json
   "full_name": "Siddharth Verma"
 }
 
-### 4. Login User (Captures JWT Token Automatically)
+### 3. Login User (Captures JWT Token Automatically)
 # @name loginRequest
 POST {{baseUrl}}/api/v1/users/login
 Content-Type: application/json
@@ -34,15 +31,15 @@ Content-Type: application/json
 ### Read captured token from login response
 @authToken = {{loginRequest.response.body.data.token}}
 
-### 5. Get Protected Profile (Requires JWT Bearer Token)
+### 4. Get Protected Profile (Requires JWT Bearer Token)
 GET {{baseUrl}}/api/v1/users/me
 Authorization: Bearer {{authToken}}
 
 ### Admin-only requests require promoting this account in PostgreSQL, then logging in again.
-### 6. List Users (requires admin role)
+### 5. List Users (requires admin role)
 GET {{baseUrl}}/api/v1/users?page=1&limit=10
 Authorization: Bearer {{authToken}}
 
-### 7. Get User by ID (requires admin role)
+### 6. Get User by ID (requires admin role)
 GET {{baseUrl}}/api/v1/users/1
 Authorization: Bearer {{authToken}}

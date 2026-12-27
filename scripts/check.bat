@@ -1,9 +1,9 @@
 @echo off
 echo ===================================================
-echo   Go Backend Sanity and Quality Check
+echo   Go Backend Build and Quality Check
 echo ===================================================
 
-echo [1/3] Running Go Vet...
+echo [1/2] Running Go Vet...
 go vet ./...
 if errorlevel 1 (
     echo [ERROR] Vet check failed!
@@ -12,16 +12,7 @@ if errorlevel 1 (
 echo [PASS] Go Vet passed cleanly.
 
 echo.
-echo [2/3] Running Unit Tests...
-go test -v ./...
-if errorlevel 1 (
-    echo [ERROR] Unit tests failed!
-    exit /b 1
-)
-echo [PASS] All unit tests passed.
-
-echo.
-echo [3/3] Testing Binary Compilations...
+echo [2/2] Testing Binary Compilations...
 if not exist tmp mkdir tmp
 go build -o tmp\api_check.exe .
 if errorlevel 1 (
@@ -38,5 +29,5 @@ echo [PASS] All target binaries compile successfully.
 
 echo.
 echo ===================================================
-echo   [SUCCESS] Tests, vet, and builds passed.
+echo   [SUCCESS] Vet and builds passed.
 echo ===================================================

@@ -1,57 +1,43 @@
-package config_test
+package config
 
 import (
-	"os"
 	"testing"
 
-	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/config"
+	"github.com/amarnathdbg101-coder/gox/envx"
 )
 
-func TestLoad_Defaults(t *testing.T) {
-	isolateEnvFile(t)
-	t.Setenv("DB", "postgres://postgres:password@localhost:5432/appdb")
-	t.Setenv("JWT_SECRET", "super-secret-jwt-token-key-change-in-production-32chars")
+func TestConfigValidate(t *testing.T) {
+	base := Config{
+		Env:                 "development",
+		JWTSecret:           envx.NewSecret("insecure-dev-secret"),
+		AllowedOrigins:      "*",
+		ReadTimeoutSeconds:  15,
+		WriteTimeoutSeconds: 30,
+		IdleTimeoutSeconds:  60,
+		DBMaxOpenConns:      25,
+		DBMaxIdleConns:      5,
+	}
 
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
+	if err := base.Validate(); err != nil {
+		t.Fatalf("expected valid development config, got error: %v", err)
 	}
-	if cfg.Port != "8080" {
-		t.Errorf("expected default port 8080, got %s", cfg.Port)
-	}
-	if cfg.Env != "development" {
-		t.Errorf("expected default env development, got %s", cfg.Env)
-	}
-}
 
-func TestLoad_CustomEnv(t *testing.T) {
-	isolateEnvFile(t)
-	t.Setenv("PORT", "9090")
-	t.Setenv("ENV", "development")
-	t.Setenv("JWT_SECRET", "super-secret-jwt-token-key-change-in-production-32chars")
-	t.Setenv("DB", "postgres://user:pass@localhost:5432/test")
+	prodBad := base
+	prodBad.Env = "production"
+	if err := prodBad.Validate(); err == nil {
+		t.Fatal("expected production config with insecure secret to fail validation")
+	}
 
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
+	prodGood := base
+	prodGood.Env = "production"
+	prodGood.JWTSecret = envx.NewSecret("a-very-strong-production-secret-key-at-least-32-chars")
+	prodGood.AllowedOrigins = "https://app.example.com, https://admin.example.com"
+	if err := prodGood.Validate(); err != nil {
+		t.Fatalf("expected valid production config, got error: %v", err)
 	}
-	if cfg.Port != "9090" {
-		t.Errorf("expected custom port 9090, got %s", cfg.Port)
-	}
-}
 
-func isolateEnvFile(t *testing.T) {
-	t.Helper()
-	original, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
+	origins := prodGood.Origins()
+	if len(origins) != 2 || origins[0] != "https://app.example.com" || origins[1] != "https://admin.example.com" {
+		t.Fatalf("unexpected parsed origins: %#v", origins)
 	}
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(original); err != nil {
-			t.Error(err)
-		}
-	})
 }

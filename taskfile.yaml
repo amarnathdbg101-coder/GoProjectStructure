@@ -2,16 +2,9 @@ version: '3'
 
 tasks:
   run:
-    desc: "Run backend API server"
+    desc: "Run API server (auto-migrates on boot)"
     cmds:
       - go run .
-
-  build:
-    desc: "Build production binaries"
-    cmds:
-      - powershell -NoProfile -Command "New-Item -ItemType Directory -Force bin | Out-Null"
-      - go build -ldflags="-s -w" -o bin/api.exe .
-      - go build -ldflags="-s -w" -o bin/migrate.exe ./cmd/migrate
 
   new:
     desc: "Scaffold a resource (e.g. task new -- Product)"
@@ -19,24 +12,19 @@ tasks:
       - powershell -NoProfile -File ./scripts/new-resource.ps1 -Name "{{.CLI_ARGS}}"
 
   migrate:up:
-    desc: "Run database migrations up"
+    desc: "Run pending migrations"
     cmds:
       - go run ./cmd/migrate up
 
   migrate:down:
-    desc: "Rollback the latest migration"
+    desc: "Roll back latest migration"
     cmds:
       - go run ./cmd/migrate down
 
-  docker:up:
-    desc: "Start PostgreSQL in Docker"
+  migrate:status:
+    desc: "Show migration status"
     cmds:
-      - docker compose up --build -d
-
-  docker:down:
-    desc: "Stop Docker containers"
-    cmds:
-      - docker compose down
+      - go run ./cmd/migrate status
 
   test:
     desc: "Run unit tests"
@@ -48,7 +36,19 @@ tasks:
     cmds:
       - go vet ./...
 
-  tidy:
-    desc: "Tidy Go modules"
+  build:
+    desc: "Build binaries (api + migrate)"
     cmds:
-      - go mod tidy
+      - powershell -NoProfile -Command "New-Item -ItemType Directory -Force bin | Out-Null"
+      - go build -ldflags="-s -w" -o bin/api.exe .
+      - go build -ldflags="-s -w" -o bin/migrate.exe ./cmd/migrate
+
+  docker:up:
+    desc: "Start PostgreSQL in Docker"
+    cmds:
+      - docker compose up -d postgres
+
+  docker:down:
+    desc: "Stop Docker containers"
+    cmds:
+      - docker compose down

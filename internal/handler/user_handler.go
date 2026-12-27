@@ -12,7 +12,6 @@ import (
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/middleware"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/response"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/validator"
-	"github.com/amarnathdbg101-coder/gox/docx"
 )
 
 type UserHandler struct {
@@ -120,40 +119,6 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 		"items": users,
 		"total": total,
 	})
-}
-
-func (h *UserHandler) ExportPDF(w http.ResponseWriter, r *http.Request) {
-	users, _, err := h.svc.List(r.Context(), 1, 100)
-	if err != nil {
-		slog.Error("fetch users for PDF failed", "error", err)
-		response.Error(w, http.StatusInternalServerError, "Failed to fetch users for PDF export")
-		return
-	}
-	pdf := docx.NewPDF()
-	pdf.SetFont(docx.FontHelveticaBold)
-	pdf.SetFontSize(18)
-	pdf.DrawText(50, 40, "Users Report")
-	pdf.SetFont(docx.FontHelvetica)
-	pdf.SetFontSize(10)
-	pdf.DrawLine(50, 55, 550, 55)
-	headers := []string{"ID", "Email", "Full Name", "Role"}
-	rows := make([][]string, len(users))
-	for i, user := range users {
-		rows[i] = []string{
-			strconv.FormatInt(user.ID, 10),
-			user.Email,
-			user.FullName,
-			user.Role,
-		}
-	}
-	pdf.DrawTable(50, 70, headers, rows, []float64{50, 200, 150, 100})
-	pdf.DrawPageNumbers()
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", "attachment; filename=\"users_report.pdf\"")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(pdf.Bytes()); err != nil {
-		slog.Warn("write PDF response failed", "error", err)
-	}
 }
 
 func writeValidationError(w http.ResponseWriter, err error) bool {
