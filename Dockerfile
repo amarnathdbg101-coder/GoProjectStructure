@@ -1,39 +1,31 @@
-# Multi-stage production Dockerfile
-# Stage 1: Build binary
-FROM golang:alpine AS builder
+FROM golang:1.26-alpine AS builder
 
-ENV GOTOOLCHAIN=auto
-WORKDIR /app
-
-# Install ca-certificates and git
-RUN apk add --no-cache git ca-certificates tzdata
-
+WORKDIR /workspace/GoProjectStructure
+COPY --from=gox go.mod /workspace/Library/go.mod
+COPY --from=gox envx /workspace/Library/envx
+COPY --from=gox authx /workspace/Library/authx
+COPY --from=gox validx /workspace/Library/validx
+COPY --from=gox dbx /workspace/Library/dbx
+COPY --from=gox httpx /workspace/Library/httpx
+COPY --from=gox mwx /workspace/Library/mwx
+COPY --from=gox obsx /workspace/Library/obsx
+COPY --from=gox docx /workspace/Library/docx
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+RUN mkdir -p /out
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
 
-# Build stripped binaries for api, migrate, and seed
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/api ./cmd/api
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/migrate ./cmd/migrate
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /app/bin/seed ./cmd/seed
+FROM alpine:3.22
 
-# Stage 2: Minimal runtime image
-FROM alpine:3.20
-
+RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S app -G app
 WORKDIR /app
-
-# Copy ca-certificates and timezone data
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
-
-# Copy compiled binaries and migrations
-COPY --from=builder /app/bin/api /app/bin/api
-COPY --from=builder /app/bin/migrate /app/bin/migrate
-COPY --from=builder /app/bin/seed /app/bin/seed
-COPY --from=builder /app/migrations /app/migrations
-COPY --from=builder /app/.env.example /app/.env.example
+COPY --from=builder /out/api /app/api
+COPY --from=builder /out/migrate /app/migrate
+COPY --from=builder /workspace/GoProjectStructure/migrations /app/migrations
+USER app
 
 EXPOSE 8080
-
-CMD ["/app/bin/api"]
+ENTRYPOINT ["/app/api"]

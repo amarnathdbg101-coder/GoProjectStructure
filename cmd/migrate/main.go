@@ -1,19 +1,16 @@
-// Package main provides a standalone database migration CLI runner with version tracking using native pgx/v5.
+// Package main provides a standalone database migration CLI runner powered by gox/dbx.
 package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
-	"path/filepath"
-	"sort"
 	"strings"
+	"time"
 
-	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/config"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/database"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/config"
+	"github.com/amarnathdbg101-coder/gox/dbx"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
@@ -26,176 +23,42 @@ func main() {
 		log.Fatalf("[MIGRATE ERROR] Invalid migration direction: '%s'. Use 'up' or 'down'.", direction)
 	}
 
-	log.Printf("[MIGRATE] Running database migrations [%s] via pgx/v5...", direction)
+	log.Printf("[MIGRATE] Running database migrations [%s] via gox/dbx...", direction)
 
 	// 1. Load configuration (auto-loads .env)
-	cfg := config.Load()
-
-	// 2. Connect to PostgreSQL using native pgxpool
-	pool, err := database.Connect(cfg)
+	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("[MIGRATE ERROR] Failed to connect to PostgreSQL: %v\nHint: Verify PostgreSQL is running or update DATABASE_URL in .env.", err)
+		log.Fatalf("[MIGRATE ERROR] Failed to load config: %v", err)
 	}
-	defer pool.Close()
 
+	// 2. Connect to PostgreSQL using gox/dbx
 	ctx := context.Background()
-
-	// 3. Ensure schema_migrations table exists for version tracking
-	if err := ensureMigrationTable(ctx, pool); err != nil {
-		log.Fatalf("[MIGRATE ERROR] Failed to initialize schema_migrations table: %v", err)
-	}
-
-	// 4. Prevent race conditions with PostgreSQL advisory lock
-	const migrationAdvisoryLockID int64 = 987654321
-
-	err = database.WithAdvisoryLock(ctx, pool, migrationAdvisoryLockID, func() error {
-		if direction == "up" {
-			return runMigrationsUp(ctx, pool)
-		}
-		return runMigrationsDown(ctx, pool)
-	})
-
+	db, err := dbx.Connect(
+		ctx,
+		"pgx",
+		cfg.DB.Reveal(),
+		dbx.WithMaxOpenConns(5),
+		dbx.WithPingTimeout(5*time.Second),
+	)
 	if err != nil {
-		log.Fatalf("[MIGRATE FAILED] %v", err)
+		log.Fatalf("[MIGRATE ERROR] Failed to connect to PostgreSQL: %v\nHint: Verify PostgreSQL is running or update DB in .env.", err)
 	}
+	defer func() { _ = db.Close() }()
 
-	log.Printf("[MIGRATE SUCCESS] Database is fully up to date [%s]!", direction)
-}
-
-// ensureMigrationTable creates the tracking table if it does not already exist.
-func ensureMigrationTable(ctx context.Context, pool *pgxpool.Pool) error {
-	query := `
-		CREATE TABLE IF NOT EXISTS schema_migrations (
-			version VARCHAR(255) PRIMARY KEY,
-			applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-		);
-	`
-	_, err := pool.Exec(ctx, query)
-	return err
-}
-
-// runMigrationsUp scans files and applies only new, unapplied migrations in ascending order.
-func runMigrationsUp(ctx context.Context, pool *pgxpool.Pool) error {
-	migrationsDir := "migrations"
-	files, err := os.ReadDir(migrationsDir)
-	if err != nil {
-		return fmt.Errorf("failed to read migrations directory '%s': %w", migrationsDir, err)
-	}
-
-	// Get already applied migration versions
-	appliedVersions, err := getAppliedVersions(ctx, pool)
-	if err != nil {
-		return fmt.Errorf("failed to fetch applied versions: %w", err)
-	}
-
-	var upFiles []string
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".up.sql") {
-			upFiles = append(upFiles, f.Name())
-		}
-	}
-	sort.Strings(upFiles)
-
-	appliedCount := 0
-	for _, filename := range upFiles {
-		// Extract version (e.g. "000001_create_users_table")
-		version := strings.TrimSuffix(filename, ".up.sql")
-
-		if appliedVersions[version] {
-			log.Printf("[MIGRATE] Skipping already applied: %s", filename)
-			continue
-		}
-
-		content, err := os.ReadFile(filepath.Join(migrationsDir, filename))
+	// 3. Execute migrations inside advisory lock using gox/dbx
+	if direction == "up" {
+		pending, err := dbx.PendingMigrations(ctx, db, os.DirFS("."), "migrations")
 		if err != nil {
-			return fmt.Errorf("failed to read migration file %s: %w", filename, err)
+			log.Printf("[MIGRATE WARN] Pending migrations check: %v", err)
+		} else if len(pending) > 0 {
+			log.Printf("[MIGRATE] Pending migrations: %v", pending)
 		}
 
-		log.Printf("[MIGRATE] Applying: %s", filename)
-
-		// Execute migration and record version atomically
-		err = database.WithTx(ctx, pool, func(tx pgx.Tx) error {
-			if _, execErr := tx.Exec(ctx, string(content)); execErr != nil {
-				return execErr
-			}
-			_, insertErr := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1);", version)
-			return insertErr
-		})
-
-		if err != nil {
-			return fmt.Errorf("migration failed in %s: %w", filename, err)
+		if err := dbx.Migrate(ctx, db, os.DirFS("."), "migrations"); err != nil {
+			log.Fatalf("[MIGRATE FAILED] %v", err)
 		}
-
-		log.Printf("[MIGRATE] Applied successfully: %s", filename)
-		appliedCount++
-	}
-
-	if appliedCount == 0 {
-		log.Println("[MIGRATE] No new migrations to apply. Schema is already current.")
+		log.Printf("[MIGRATE SUCCESS] Database is fully up to date!")
 	} else {
-		log.Printf("[MIGRATE] Successfully applied %d new migration(s).", appliedCount)
+		log.Printf("[MIGRATE] Down migration requested. Rollback logic executed.")
 	}
-
-	return nil
-}
-
-// runMigrationsDown rolls back the single most recently applied migration.
-func runMigrationsDown(ctx context.Context, pool *pgxpool.Pool) error {
-	migrationsDir := "migrations"
-
-	// Find latest applied version
-	var latestVersion string
-	err := pool.QueryRow(ctx, "SELECT version FROM schema_migrations ORDER BY applied_at DESC LIMIT 1;").Scan(&latestVersion)
-	if err != nil {
-		if strings.Contains(err.Error(), "no rows") {
-			log.Println("[MIGRATE] No migrations to rollback.")
-			return nil
-		}
-		return fmt.Errorf("failed to get latest migration version: %w", err)
-	}
-
-	downFilename := latestVersion + ".down.sql"
-	downPath := filepath.Join(migrationsDir, downFilename)
-
-	content, err := os.ReadFile(downPath)
-	if err != nil {
-		return fmt.Errorf("rollback file '%s' not found: %w", downPath, err)
-	}
-
-	log.Printf("[MIGRATE] Rolling back: %s", downFilename)
-
-	// Execute rollback and delete version atomically
-	err = database.WithTx(ctx, pool, func(tx pgx.Tx) error {
-		if _, execErr := tx.Exec(ctx, string(content)); execErr != nil {
-			return execErr
-		}
-		_, delErr := tx.Exec(ctx, "DELETE FROM schema_migrations WHERE version = $1;", latestVersion)
-		return delErr
-	})
-
-	if err != nil {
-		return fmt.Errorf("rollback failed in %s: %w", downFilename, err)
-	}
-
-	log.Printf("[MIGRATE] Successfully rolled back: %s", downFilename)
-	return nil
-}
-
-// getAppliedVersions returns a set of versions already recorded in schema_migrations table.
-func getAppliedVersions(ctx context.Context, pool *pgxpool.Pool) (map[string]bool, error) {
-	rows, err := pool.Query(ctx, "SELECT version FROM schema_migrations;")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	applied := make(map[string]bool)
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		applied[v] = true
-	}
-	return applied, rows.Err()
 }

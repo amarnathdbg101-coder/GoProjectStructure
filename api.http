@@ -18,8 +18,7 @@ Content-Type: application/json
 {
   "email": "user@example.com",
   "password": "mypassword123",
-  "full_name": "Siddharth Verma",
-  "role": "user"
+  "full_name": "Siddharth Verma"
 }
 
 ### 4. Login User (Captures JWT Token Automatically)
@@ -39,8 +38,11 @@ Content-Type: application/json
 GET {{baseUrl}}/api/v1/users/me
 Authorization: Bearer {{authToken}}
 
-### 6. List Paginated Users
+### Admin-only requests require promoting this account in PostgreSQL, then logging in again.
+### 6. List Users (requires admin role)
 GET {{baseUrl}}/api/v1/users?page=1&limit=10
+Authorization: Bearer {{authToken}}
 
-### 7. Get User by ID
+### 7. Get User by ID (requires admin role)
 GET {{baseUrl}}/api/v1/users/1
+Authorization: Bearer {{authToken}}

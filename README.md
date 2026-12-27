@@ -1,139 +1,100 @@
-# 🚀 Go Clean Architecture Starter Kit (Production-Ready & Minimal)
+# Go API Starter Kit
 
-A lightweight, high-performance **Go Clean Architecture Starter Kit** built on **Go Standard Library**, **Chi Router**, and **native PostgreSQL driver (`github.com/jackc/pgx/v5`)**.
+A small Go REST API starter using Go's `net/http`, PostgreSQL through `database/sql` with the local [gox/dbx](https://github.com/amarnathdbg101-coder/gox) package for connections, pooling, health checks, and migrations.
 
-Zero unnecessary bloat. Zero heavy ORMs. Pure idiomatic Go with clean layered boundaries (Handler ➔ Service ➔ Repository ➔ PostgreSQL via native `pgxpool.Pool`).
+## Requirements
 
----
+- Go 1.26.5 or newer
+- PostgreSQL 16+ (or Docker Compose)
+- The `gox` checkout at `C:\Go\Library` for this workspace layout. `go.mod` resolves it as `..\Library`.
 
-## 🏛️ Clean 3-Tier Layered Architecture
+The helper library is intentionally kept outside this starter repository. For another checkout location, update the local `replace` path in `go.mod`.
 
-```text
-[ Client (Flutter / Mobile / Web) ]
-                 │
-                 ▼
-     [ Middlewares ] ────► RequestID, RealIP, CORS, RateLimiter, JWT Auth, Logger, Recoverer
-                 │
-                 ▼
-       [ Handler Layer ]  ───► JSON Decode (Max 1MB), DTO validation, Uniform JSON responses
-                 │
-                 ▼
-       [ Service Layer ]  ───► Business Rules, Bcrypt Password Hashing, JWT Issuance
-                 │
-                 ▼
-     [ Repository Layer ] ───► Parameterized SQL Queries ($1, $2), Transactions (WithTx)
-                 │
-                 ▼
-    [ PostgreSQL Database ] ── Connection Pool (*pgxpool.Pool)
+Application database access, pooling, and migrations use `gox/dbx`. `pgx/v5/stdlib` remains registered only as the PostgreSQL driver required by Go's `database/sql`.
+
+## Quick start (Windows)
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up --build -d
 ```
 
----
+The API listens on <http://localhost:8080>. It checks PostgreSQL and applies pending migrations on startup. To run the API directly instead of in Docker:
 
-## 📁 Directory Structure
-
-```text
-GoProjectStructure/
-├── cmd/
-│   ├── api/main.go              # Application entrypoint & graceful shutdown
-│   ├── migrate/main.go          # Database migration CLI runner (version-tracked via schema_migrations)
-│   └── seed/main.go             # Database initial admin seeder CLI
-├── internal/
-│   ├── config/config.go         # Type-safe environment loader with automatic .env file reading
-│   ├── database/
-│   │   ├── database.go          # Native pgxpool.Pool connection setup
-│   │   └── tx.go                # Atomic transaction helper (WithTx) & advisory lock
-│   ├── domain/
-│   │   ├── user.go              # Pure business entities & DTOs (Register, Login, Response)
-│   │   └── errors.go            # Domain business errors (ErrUserNotFound, ErrInvalidCredentials)
-│   ├── repository/
-│   │   └── user_repository.go   # Pure parameterized SQL queries with pgxpool.Pool
-│   ├── service/
-│   │   └── user_service.go      # Business logic orchestration, bcrypt hashing & JWT login
-│   ├── handler/
-│   │   ├── router.go            # Chi router hub & /health probe
-│   │   └── user_handler.go      # HTTP controllers (Register, Login, Me, GetByID, List)
-│   └── middleware/
-│       ├── cors.go              # Zero-dependency CORS for Flutter/Web integration
-│       ├── ratelimit.go         # In-memory token-bucket rate limiter per IP
-│       └── auth.go              # JWT Bearer token authentication guard
-├── pkg/
-│   ├── jwt/                     # Zero-dependency HMAC-SHA256 JWT generator & validator
-│   ├── response/                # Standard JSON envelopes & safe MaxBytesReader JSON decoder
-│   └── server/                  # Context-aware HTTP server lifecycle runner
-├── migrations/                  # Versioned SQL migrations
-│   ├── 000001_create_users_table.up.sql
-│   └── 000001_create_users_table.down.sql
-├── scripts/
-│   ├── new-resource.bat         # 1-Click resource generator: .\scripts\new-resource.bat Product
-│   └── new-resource.ps1         # PowerShell generator engine
-├── Dockerfile                   # Multi-stage minimal Alpine production container
-├── docker-compose.yml           # PostgreSQL 16 + Backend container composition
-└── .env.example                 # Environment variables template
-```
-
----
-
-## ⚡ Quick Start
-
-### 1. Start PostgreSQL (Docker)
-```bash
+```powershell
 docker compose up -d postgres
-```
-
-### 2. Run Database Migrations
-```bash
 go run ./cmd/migrate up
+go run .
 ```
 
-### 3. Seed Default Admin User
-```bash
-go run ./cmd/seed
+Set a unique `JWT_SECRET` before production use. The checked-in value is development-only; production startup rejects it and wildcard CORS. Keep `.env` private.
+
+## API
+
+| Method | Path | Access |
+|---|---|---|
+| `GET` | `/health` | Public readiness check; returns `503` if PostgreSQL is unavailable |
+| `GET` | `/metrics` | Public Prometheus metrics |
+| `GET` | `/api/v1/welcome` | Public |
+| `POST` | `/api/v1/users/register` | Public; new users always receive the `user` role |
+| `POST` | `/api/v1/users/login` | Public |
+| `GET` | `/api/v1/users/me` | Bearer token |
+| `GET` | `/api/v1/users` | Admin Bearer token |
+| `GET` | `/api/v1/users/{id}` | Admin Bearer token |
+| `GET` | `/api/v1/users/export/pdf` | Admin Bearer token |
+
+There is no default admin account. After registering a trusted account, an operator can grant admin access directly in PostgreSQL:
+
+```sql
+UPDATE users SET role = 'admin' WHERE email = 'operator@example.com';
 ```
-* Default credentials:
-  * **Email:** `admin@example.com`
-  * **Password:** `Admin@123456`
 
-### 4. Run the API Server
-```bash
-go run ./cmd/api
-# Or on Windows:
-.\run-backend.bat
+Log in again after changing the role so the new JWT contains the updated claim.
+
+## Migrations
+
+```powershell
+go run ./cmd/migrate up
+go run ./cmd/migrate down
 ```
 
----
+`down` rolls back the latest applied migration. Stop the API before rolling back because the server applies pending migrations on startup. Up migrations are tracked in `schema_migrations` and run under the `gox/dbx` advisory lock; each up batch is transactional.
 
-## 📡 API Endpoints
-
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| `GET` | `/health` | Public | Liveness, server uptime & DB ping latency probe |
-| `GET` | `/api/v1/welcome` | Public | API greeting |
-| `POST` | `/api/v1/users/register` | Public | Register user (`email`, `password`, `full_name`) |
-| `POST` | `/api/v1/users/login` | Public | Login with email & password, returns JWT token |
-| `GET` | `/api/v1/users/me` | 🔒 **Bearer JWT** | Get current logged-in user profile |
-| `GET` | `/api/v1/users` | Public | List users with pagination (`?page=1&limit=10`) |
-| `GET` | `/api/v1/users/{id}` | Public | Get user by ID |
-
----
-
-## ⚡ 1-Click Resource Generator (Scaffolder)
-
-Naya feature (e.g. `Product`, `Order`, `Todo`) 2 second me scaffold karne ke liye:
+## Resource generator
 
 ```powershell
 .\scripts\new-resource.bat Product
 ```
-Ye command automatically generate kar degi:
-1. `internal/domain/product.go`
-2. `internal/repository/product_repository.go`
-3. `internal/service/product_service.go`
-4. `internal/handler/product_handler.go`
-5. `migrations/<timestamp>_create_products_table.up.sql` & `.down.sql`
 
----
+It validates the resource name, generates domain/repository/service/handler code and paired up/down SQL migrations, then registers authenticated routes. Review generated code and migration SQL before applying them.
 
-## 🧪 Run Tests
+## Checks and builds
 
-```bash
-go test -v ./...
+```powershell
+go test ./...
+go vet ./...
+go build .
+go build ./cmd/migrate
+.\scripts\check.bat
+```
+
+## Project layout
+
+```text
+.
+├── cmd/migrate/          # Migration CLI
+├── internal/
+│   ├── domain/           # Entities, DTOs, and domain errors
+│   ├── handler/          # HTTP routes and handlers
+│   ├── migration/        # dbx-backed up/down migrations
+│   ├── repository/       # Parameterized SQL using database/sql
+│   └── service/          # Business logic
+├── pkg/
+│   ├── config/           # envx-backed configuration
+│   ├── database/         # dbx connection setup and PostgreSQL driver registration
+│   ├── middleware/       # JWT authentication and role checks
+│   ├── response/         # JSON response envelope and bounded decoder
+│   └── validator/        # validx wrapper
+├── migrations/           # Paired versioned SQL migrations
+└── scripts/              # Windows resource scaffolder and checks
 ```

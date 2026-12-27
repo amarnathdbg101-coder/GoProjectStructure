@@ -1,101 +1,27 @@
-# 🏛️ Architecture & Coding Standards (Lean 3-Tier Clean Architecture)
+# Architecture and conventions
 
-This project follows a **Lean, Production 3-Tier Layered Architecture** using **Go Standard Library**, **Chi Router**, and **native PostgreSQL (`github.com/jackc/pgx/v5`)**.
-
----
-
-## 🔄 Request Lifecycle & Data Flow
+The request path follows three layers:
 
 ```text
-[ Client (Flutter / Mobile / Web) ]
-               │
-               ▼
-       [ Middlewares ] ────► RequestID, RealIP, Logger, Recoverer, CORS
-               │
-               ▼
-      [ Handler Layer ] ───► Chi Router + Handlers (Safe JSON Decode <= 1MB, Uniform Envelopes)
-               │
-               ▼
-      [ Service Layer ] ───► Core Business Rules & Bcrypt Password Hashing (Cost 12)
-               │
-               ▼
-   [ Repository Layer ]  ───► Parameterized Raw SQL ($1, $2) via native *pgxpool.Pool
-               │
-               ▼
-    [ PostgreSQL 16 ]    ───► Relational Database
+HTTP handler -> service -> repository -> PostgreSQL (*sql.DB via gox/dbx)
 ```
 
----
+- **Handlers** decode bounded JSON through `pkg/response`, map domain errors to HTTP statuses, and format responses with the response helpers.
+- **Services** own validation, business rules, password hashing, and token issuance.
+- **Repositories** use parameterized PostgreSQL queries and `*sql.DB`; connection setup and database error helpers come from `gox/dbx`.
+- **Domain** holds entities, request DTOs, validation tags, and business errors.
+- **Migrations** are versioned `*.up.sql` / `*.down.sql` files. `gox/dbx` applies each pending up batch in one transaction under a PostgreSQL advisory lock; down migrations use the same transaction-scoped lock and SQL handle.
 
-## 📁 Directory Layout
+The project uses selected packages from the sibling `gox` checkout (`dbx`, `envx`, `authx`, `validx`, `httpx`, `mwx`, `obsx`, and `docx`). `go.mod` points to `../Library`, which resolves to `C:\Go\Library` when this repository is at `C:\Go\GoProjectStructure`. The pgx stdlib package is registered as the `database/sql` PostgreSQL driver; application database access and pooling go through `gox/dbx`.
 
-```text
-GoProjectStructure/
-├── cmd/
-│   ├── api/main.go              # Server bootstrap: config, db, router, graceful shutdown
-│   ├── migrate/main.go          # Standalone migration CLI runner (version-tracked via schema_migrations)
-│   └── seed/main.go             # Database seeder (default admin user)
-│
-├── internal/
-│   ├── config/config.go         # Type-safe .env & OS environment loader (zero-dependency)
-│   ├── database/
-│   │   ├── database.go          # High-performance native pgxpool.Pool connection
-│   │   └── tx.go                # Atomic transaction helper (WithTx) & advisory lock
-│   ├── domain/
-│   │   ├── user.go              # Database entity struct & Request/Response DTOs
-│   │   └── errors.go            # Standard business error definitions
-│   ├── repository/
-│   │   └── user_repository.go   # Pure parameterized SQL queries using *pgxpool.Pool
-│   ├── service/
-│   │   └── user_service.go      # Core business rules & bcrypt password hashing
-│   ├── handler/
-│   │   ├── router.go            # Chi router setup & /health liveness probe
-│   │   └── user_handler.go      # HTTP handlers for user endpoints
-│   └── middleware/
-│       └── cors.go              # Zero-dependency CORS middleware
-│
-├── pkg/
-│   ├── response/
-│   │   └── response.go          # Standard JSON envelopes (Success, Created, Error, DecodeJSON)
-│   └── server/
-│       └── server.go            # Production HTTP server runner with graceful shutdown (signal.NotifyContext)
-│
-├── migrations/                  # Raw SQL migration files (*.up.sql, *.down.sql)
-│   ├── 000001_create_users_table.up.sql
-│   └── 000001_create_users_table.down.sql
-│
-├── Dockerfile                   # Multi-stage production container
-├── docker-compose.yml           # PostgreSQL 16 + Backend container setup
-└── .env.example                 # Environment variables template
-```
+## Authentication
 
----
+Registration always assigns the `user` role; callers cannot choose roles. User listing, lookup, and PDF export require an admin JWT. There is deliberately no seeded admin account; an operator grants that role directly in PostgreSQL. JWT secrets must be at least 32 characters, and production rejects the development key and wildcard CORS.
 
-## 🛠️ General Utility Helpers
+## HTTP and database behavior
 
-### 1. Database Transactions (`internal/database/tx.go`)
-Wrap multiple operations in an atomic transaction:
-```go
-err := database.WithTx(ctx, pool, func(tx pgx.Tx) error {
-    if err := repo.CreateTx(ctx, tx, user); err != nil {
-        return err
-    }
-    return nil
-})
-```
-
-### 2. Standardized JSON Responses (`pkg/response/response.go`)
-```go
-response.Success(w, "Profile fetched successfully", user)
-response.Created(w, "User registered successfully", user)
-response.Error(w, http.StatusBadRequest, "Invalid payload")
-```
-
-### 3. Safe Request Body Decoding
-```go
-var req domain.CreateUserRequest
-if err := response.DecodeJSON(w, r, &req, 1048576); err != nil {
-    response.Error(w, http.StatusBadRequest, err.Error())
-    return
-}
-```
+- Request bodies are limited to 1 MiB, reject unknown fields, and must contain one JSON value.
+- `/health` is a readiness check and returns `503` if PostgreSQL is unavailable.
+- The API applies pending migrations at startup. The migration CLI can apply all pending migrations or roll back the latest one.
+- SQL values are always passed as parameters. SQL identifiers are fixed in source or generated from a validated resource name.
+- Rate limiting, request IDs, logging, security headers, recovery, and CORS use the local `gox` middleware package.

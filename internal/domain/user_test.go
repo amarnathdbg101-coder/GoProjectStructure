@@ -18,7 +18,6 @@ func TestCreateUserRequest_Validate(t *testing.T) {
 				Email:    "test@example.com",
 				Password: "password123",
 				FullName: "Test User",
-				Role:     "user",
 			},
 			wantErr: false,
 		},

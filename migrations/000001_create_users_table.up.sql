@@ -8,6 +8,3 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
--- Index for fast lookup by email
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);

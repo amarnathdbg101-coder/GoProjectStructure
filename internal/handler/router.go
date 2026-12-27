@@ -1,99 +1,105 @@
-// Package handler provides standard HTTP routing and endpoint registration.
 package handler
 
 import (
-	"fmt"
+	"database/sql"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/config"
-	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/middleware"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/repository"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/internal/service"
+	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/config"
+	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/middleware"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/response"
-	"github.com/go-chi/chi/v5"
-	chimiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/amarnathdbg101-coder/gox/dbx"
+	"github.com/amarnathdbg101-coder/gox/mwx"
+	"github.com/amarnathdbg101-coder/gox/obsx"
 )
 
-// RouterDeps holds all required dependencies to configure HTTP routes.
 type RouterDeps struct {
-	Pool   *pgxpool.Pool
+	DB     *sql.DB
 	Config config.Config
 }
 
-var startTime = time.Now()
+var (
+	startTime = time.Now()
+	metrics   = obsx.NewRegistry()
+)
 
-// NewRouter constructs a lightweight Chi router with production middleware and domain endpoints.
-func NewRouter(deps RouterDeps) *chi.Mux {
-	r := chi.NewRouter()
-
-	// 1. Production Standard Middlewares
-	r.Use(chimiddleware.RequestID)
-	r.Use(chimiddleware.RealIP)
-	r.Use(chimiddleware.Logger)
-	r.Use(chimiddleware.Recoverer)
-	r.Use(middleware.CORS(deps.Config.AllowedOrigins))
-	r.Use(middleware.RateLimit(deps.Config.RateLimitPerMinute))
-
-	// 2. Health & Readiness Probe
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-		dbStatus := "disabled"
-		var dbLatencyMs int64 = 0
-
-		if deps.Pool != nil {
-			startPing := time.Now()
-			if err := deps.Pool.Ping(r.Context()); err != nil {
-				dbStatus = fmt.Sprintf("unhealthy: %v", err)
-			} else {
-				dbStatus = "connected"
-				dbLatencyMs = time.Since(startPing).Milliseconds()
-			}
+func NewRouter(deps RouterDeps) http.Handler {
+	mux := http.NewServeMux()
+	requests := metrics.Counter("http_requests_total")
+	trackMetrics := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			requests.Inc()
+			next(w, r)
 		}
+	}
 
-		uptime := time.Since(startTime).Round(time.Second).String()
-
-		response.Success(w, "server is operational", map[string]any{
+	mux.HandleFunc("GET /health", trackMetrics(func(w http.ResponseWriter, r *http.Request) {
+		if deps.DB == nil {
+			response.Error(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+		startPing := time.Now()
+		if _, err := dbx.HealthCheck(r.Context(), deps.DB); err != nil {
+			slog.Warn("health check database ping failed", "error", err)
+			response.Error(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+		response.Success(w, "server is ready", map[string]any{
 			"status":        "healthy",
-			"uptime":        uptime,
-			"database":      dbStatus,
-			"db_latency_ms": dbLatencyMs,
+			"uptime":        time.Since(startTime).Round(time.Second).String(),
+			"database":      "connected",
+			"db_latency_ms": time.Since(startPing).Milliseconds(),
 			"environment":   deps.Config.Env,
 		})
-	})
-
-	// 3. API v1 domain routes
-	r.Route("/api/v1", func(api chi.Router) {
-		// Welcome endpoint
-		api.Get("/welcome", func(w http.ResponseWriter, r *http.Request) {
-			response.Success(w, "Welcome to Go Clean Architecture!", map[string]string{
-				"starter": "GoProjectStructure",
-				"version": "v1.4.0",
-				"driver":  "native pgx/v5",
-			})
-		})
-
-		// Users resource endpoints (when database pool is available)
-		if deps.Pool != nil {
-			userRepo := repository.NewUserRepository(deps.Pool)
-			userSvc := service.NewUserService(userRepo)
-			userHandler := NewUserHandler(userSvc, deps.Config.JWTSecret)
-
-			api.Route("/users", func(users chi.Router) {
-				// Public routes
-				users.Post("/register", userHandler.Register)
-				users.Post("/login", userHandler.Login)
-				users.Get("/", userHandler.List)
-				users.Get("/{id}", userHandler.GetByID)
-
-				// Protected routes (Require JWT Bearer token)
-				users.Group(func(protected chi.Router) {
-					protected.Use(middleware.RequireAuth(deps.Config.JWTSecret))
-					protected.Get("/me", userHandler.Me)
-				})
-			})
+	}))
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		if err := metrics.WritePrometheus(w); err != nil {
+			slog.Warn("write metrics response", "error", err)
 		}
 	})
+	mux.HandleFunc("GET /api/v1/welcome", trackMetrics(func(w http.ResponseWriter, _ *http.Request) {
+		response.Success(w, "Welcome to Go Clean Architecture!", map[string]string{
+			"starter": "GoProjectStructure",
+			"version": "v2.1.0",
+			"pattern": "Handler -> Service -> Repository -> PostgreSQL",
+		})
+	}))
 
-	return r
+	if deps.DB != nil {
+		userRepo := repository.NewUserRepository(deps.DB)
+		userService := service.NewUserService(userRepo, deps.Config.JWTSecret.Reveal())
+		userHandler := NewUserHandler(userService)
+
+		mux.HandleFunc("POST /api/v1/users/register", trackMetrics(userHandler.Register))
+		mux.HandleFunc("POST /api/v1/users/login", trackMetrics(userHandler.Login))
+
+		auth := middleware.RequireAuth(deps.Config.JWTSecret.Reveal())
+		mux.Handle("GET /api/v1/users/me", auth(http.HandlerFunc(userHandler.Me)))
+		admin := func(handler http.HandlerFunc) http.Handler {
+			return auth(middleware.RequireRole("admin")(handler))
+		}
+		mux.Handle("GET /api/v1/users", admin(trackMetrics(userHandler.List)))
+		mux.Handle("GET /api/v1/users/export/pdf", admin(trackMetrics(userHandler.ExportPDF)))
+		mux.Handle("GET /api/v1/users/{id}", admin(trackMetrics(userHandler.GetByID)))
+
+		// generated resource registrations
+	}
+
+	origins := strings.Split(deps.Config.AllowedOrigins, ",")
+	for i := range origins {
+		origins[i] = strings.TrimSpace(origins[i])
+	}
+	return mwx.Chain(
+		mux,
+		mwx.CORS(mwx.WithAllowedOrigins(origins...), mwx.WithStrictPreflight(true)),
+		mwx.RateLimit(mwx.WithRate(
+			float64(deps.Config.RateLimitPerMinute)/60,
+			deps.Config.RateLimitPerMinute,
+		)),
+	)
 }

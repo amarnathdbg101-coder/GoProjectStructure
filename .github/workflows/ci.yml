@@ -29,27 +29,40 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          path: GoProjectStructure
+
+      - name: Checkout local Go library
+        uses: actions/checkout@v4
+        with:
+          repository: amarnathdbg101-coder/gox
+          path: Library
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: 'go.mod'
+          go-version-file: 'GoProjectStructure/go.mod'
+          cache-dependency-path: 'GoProjectStructure/go.sum'
           check-latest: true
           cache: true
 
       - name: Verify Dependencies
+        working-directory: GoProjectStructure
         run: |
           go mod download
           go mod verify
 
       - name: Run Go Vet (Linting)
+        working-directory: GoProjectStructure
         run: go vet ./...
 
       - name: Run Unit Tests
+        working-directory: GoProjectStructure
         run: go test -v -race ./...
 
       - name: Build Production Binaries
+        working-directory: GoProjectStructure
         run: |
-          go build -ldflags="-s -w" -v -o bin/api ./cmd/api
+          mkdir -p bin
+          go build -ldflags="-s -w" -v -o bin/api .
           go build -ldflags="-s -w" -v -o bin/migrate ./cmd/migrate
-          go build -ldflags="-s -w" -v -o bin/seed ./cmd/seed

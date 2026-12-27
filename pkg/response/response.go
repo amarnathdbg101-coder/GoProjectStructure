@@ -1,4 +1,4 @@
-// Package response provides standardized JSON response envelopes and safe request body decoding.
+// Package response provides standardized JSON response envelopes powered by gox/httpx.
 package response
 
 import (
@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
+
+	"github.com/amarnathdbg101-coder/gox/httpx"
 )
 
 // Response defines the uniform JSON payload envelope.
@@ -16,23 +17,11 @@ type Response struct {
 	Message string `json:"message,omitempty"`
 	Data    any    `json:"data,omitempty"`
 	Error   string `json:"error,omitempty"`
+	Details any    `json:"details,omitempty"`
 }
 
-// JSON safely marshals and writes any data as JSON with the specified HTTP status code.
-// It serializes the payload before writing HTTP headers to prevent broken partial streams.
 func JSON(w http.ResponseWriter, status int, data any) {
-	bytes, err := json.Marshal(data)
-	if err != nil {
-		slog.Error("failed to serialize JSON response", "err", err)
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"success":false,"error":"Internal JSON serialization error"}`))
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(bytes)
+	httpx.WriteJSON(w, status, data)
 }
 
 // Success writes an HTTP 200 OK standard response envelope.
@@ -61,6 +50,14 @@ func Error(w http.ResponseWriter, status int, errMessage string) {
 	})
 }
 
+func ErrorWithDetails(w http.ResponseWriter, status int, errMessage string, details any) {
+	JSON(w, status, Response{
+		Success: false,
+		Error:   errMessage,
+		Details: details,
+	})
+}
+
 // Message writes a simple message envelope without extra data payload.
 func Message(w http.ResponseWriter, status int, message string) {
 	isSuccess := status >= 200 && status < 300
@@ -70,42 +67,22 @@ func Message(w http.ResponseWriter, status int, message string) {
 	})
 }
 
-// DecodeJSON safely reads and decodes JSON from a request body into the target destination.
-// It limits request size to maxBytes (default 1MB if 0) to prevent memory exhaustion DoS attacks,
-// and rejects unknown/unexpected fields.
-func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+func DecodeJSON(w http.ResponseWriter, r *http.Request, dest any, maxBytes int64) error {
 	if maxBytes <= 0 {
-		maxBytes = 1048576 // 1 MB default limit
+		return errors.New("maximum JSON body size must be positive")
 	}
-
-	// Limit request body size
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields() // Reject unexpected fields
-
-	if err := decoder.Decode(dst); err != nil {
-		var syntaxError *json.SyntaxError
-		var unmarshalTypeError *json.UnmarshalTypeError
-
-		switch {
-		case errors.As(err, &syntaxError):
-			return fmt.Errorf("malformed JSON at position %d", syntaxError.Offset)
-		case errors.Is(err, io.ErrUnexpectedEOF):
-			return errors.New("malformed or incomplete JSON body")
-		case errors.As(err, &unmarshalTypeError):
-			return fmt.Errorf("field '%s' contains invalid type (expected %s)", unmarshalTypeError.Field, unmarshalTypeError.Type)
-		case errors.Is(err, io.EOF):
-			return errors.New("request body must not be empty")
-		default:
-			return err
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil {
+		return fmt.Errorf("decode JSON request: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("decode JSON request: body must contain a single JSON value")
 		}
+		return fmt.Errorf("decode JSON request: %w", err)
 	}
-
-	// Ensure there is no additional trailing data after the JSON object
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("request body must contain only a single JSON object")
-	}
-
 	return nil
 }

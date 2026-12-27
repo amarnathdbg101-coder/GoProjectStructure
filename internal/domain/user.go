@@ -1,4 +1,4 @@
-// Package domain defines the core domain models and DTOs with struct validation tags.
+// Package domain defines the core domain models and DTOs with struct validation tags powered by gox/validx.
 package domain
 
 import (
@@ -21,32 +21,28 @@ type User struct {
 
 // CreateUserRequest represents registration payload with validation tags.
 type CreateUserRequest struct {
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required,min=6"`
-	FullName string `json:"full_name" validate:"required,min=2"`
-	Role     string `json:"role" validate:"omitempty,oneof=user admin"`
+	Email    string `json:"email" validate:"required,email,max=254"`
+	Password string `json:"password" validate:"required,min=8,max=128"`
+	FullName string `json:"full_name" validate:"required,min=2,max=100"`
 }
 
-// Validate checks request validity using go-playground/validator/v10.
+// Validate checks request validity using gox/validx.
 func (r *CreateUserRequest) Validate() error {
 	r.Email = strings.TrimSpace(strings.ToLower(r.Email))
 	r.FullName = strings.TrimSpace(r.FullName)
-	if r.Role == "" {
-		r.Role = "user"
-	}
-	return validator.ValidateStruct(r)
+	return validator.Struct(r)
 }
 
 // LoginRequest represents credentials for authentication with validation tags.
 type LoginRequest struct {
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required"`
+	Email    string `json:"email" validate:"required,email,max=254"`
+	Password string `json:"password" validate:"required,max=128"`
 }
 
 // Validate checks login credentials format.
 func (r *LoginRequest) Validate() error {
 	r.Email = strings.TrimSpace(strings.ToLower(r.Email))
-	return validator.ValidateStruct(r)
+	return validator.Struct(r)
 }
 
 // LoginResponse contains the access token and user profile.
