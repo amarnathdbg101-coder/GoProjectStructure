@@ -1,11 +1,91 @@
-# Local setup
+# 📘 Master Guide: How to Use This Go Starter Kit
 
-1. Confirm the helper checkout exists at `C:\Go\Library` (the module replacement is `../Library`).
-2. Copy `.env.example` to `.env` if you do not already have a local environment file. Do not commit `.env`.
-3. Start the database and API with `docker compose up --build -d`, or use `docker compose up -d postgres` followed by `go run .`.
-4. The API applies pending migrations on startup. To manage them manually, use `go run ./cmd/migrate up` or `go run ./cmd/migrate down`.
-5. Use the requests in `api.http` to try the endpoints. User listing and lookup require an admin JWT.
+Welcome to the **Universal Go Clean Architecture Starter Kit** powered by `gox` (`github.com/amarnathdbg101-coder/gox`).  
+This guide gives you step-by-step instructions for running, extending, deploying, and maintaining your application.
 
-For production, set a unique `JWT_SECRET` (at least 32 characters), a specific `ALLOWED_ORIGINS` value, and secure database credentials. The default JWT value and PostgreSQL password are for local development only.
+---
 
-Run `go vet ./...` and `.\scripts\check.bat` before sharing changes.
+## 🚀 1. Quick Start (5-Minute Setup)
+
+### Step 1: Prepare Environment Configuration
+Copy `.env.example` to `.env`:
+```powershell
+Copy-Item .env.example .env
+```
+*(Optionally edit `DB` DSN connection string in `.env` if using a remote Neon/PostgreSQL DB).*
+
+### Step 2: Start PostgreSQL Database (Docker)
+```powershell
+docker compose up -d
+```
+
+### Step 3: Run the API Server
+```powershell
+task run
+# Or using Go directly:
+go run main.go
+```
+*(On boot, the server automatically connects to PostgreSQL, applies pending SQL migrations under an advisory lock, and starts listening on `http://localhost:8080`).*
+
+---
+
+## 🪄 2. Scaffolding New Resources (1-Click Laravel-Style Generator)
+
+When adding a new feature (e.g., `Product`, `Order`, `Payment`, `Category`), do NOT write files manually!
+
+Run the 1-click resource scaffolder command:
+```powershell
+task new Product
+```
+
+### What It Generates in 2 Seconds:
+1. `internal/domain/product.go` ➔ Entity, DTOs & Validation using `gox/validx`
+2. `internal/repository/product_repository.go` ➔ Database queries using `gox/dbx`
+3. `internal/service/product_service.go` ➔ Business logic service layer
+4. `internal/handler/product_handler.go` ➔ HTTP Controllers using `gox/httpx`
+5. `migrations/<timestamp>_create_products_table.up.sql` & `.down.sql` ➔ SQL migration
+
+---
+
+## 🐘 3. Database & Migrations Management
+
+### Automatic Startup Migrations
+Every time `go run main.go` executes, pending migrations in `migrations/*.sql` are automatically applied using `gox/dbx` PostgreSQL advisory lock.
+
+### Manual CLI Migrations (For Production / CI/CD)
+To manage migrations manually:
+```powershell
+# Run pending migrations
+task migrate:up
+
+# Roll back the latest migration
+task migrate:down
+```
+
+---
+
+## 🔐 4. Authentication & Security
+
+- **Password Hashing**: Uses OWASP-aligned `gox/authx` PBKDF2-HMAC-SHA256 (`authx.HashPassword` / `authx.VerifyPassword`).
+- **JWT Tokens**: Signed with `authx.SignToken` and verified with `authx.VerifyToken`.
+- **Secret Redaction**: `pkg/config` wraps sensitive fields in `envx.Secret` so printing config or logging never leaks passwords or database DSNs (`[REDACTED]`).
+
+---
+
+## 📄 5. Vector PDF & Document Reports
+
+Generate PDF reports natively without third-party tools or Chromium binaries:
+- `GET /api/v1/users/export/pdf` returns a formatted vector PDF report (`gox/docx`).
+
+---
+
+## 🛠️ 6. Useful Task Commands
+
+| Command | Description |
+| :--- | :--- |
+| `task run` | Starts the backend server (auto-migrates database) |
+| `task new Product` | Scaffolds new resource (`domain`, `repository`, `service`, `handler`, `migrations`) |
+| `task migrate:up` | Runs pending database migrations |
+| `task test` | Runs all unit tests (`go test -v ./...`) |
+| `task vet` | Runs Go linter (`go vet ./...`) |
+| `task build` | Compiles production binaries (`api.exe` & `migrate.exe`) |

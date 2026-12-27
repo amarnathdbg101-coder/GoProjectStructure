@@ -1,9 +1,8 @@
-// Package routes wires repositories, services, handlers, and HTTP routes using stdlib http.ServeMux.
+// Package routes handles route registration and wiring using Go 1.22+ stdlib http.ServeMux.
 package routes
 
 import (
 	"database/sql"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,66 +12,61 @@ import (
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/config"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/middleware"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/response"
-	"github.com/amarnathdbg101-coder/gox/dbx"
-	"github.com/amarnathdbg101-coder/gox/mwx"
 )
 
 var startTime = time.Now()
 
-// New registers all API routes on http.NewServeMux() and wraps them with CORS middleware.
+// New configures all HTTP endpoints and returns the wrapped handler.
 func New(db *sql.DB, cfg config.Config) http.Handler {
-	mux := http.NewServeMux()
-
-	// 1. Health Check
-	mux.HandleFunc("GET /health", healthHandler(db, cfg.Env))
-
-	// 2. Resource Routes
-	if db != nil {
-		jwtSecret := cfg.JWTSecret.Reveal()
-
-		// Auth & User routes
-		userRepo := repository.NewUserRepository(db)
-		userSvc := service.NewUserService(userRepo, jwtSecret)
-		userHandler := handler.NewUserHandler(userSvc)
-
-		auth := middleware.RequireAuth(jwtSecret)
-		admin := func(h http.HandlerFunc) http.Handler {
-			return auth(middleware.RequireRole("admin")(h))
-		}
-
-		mux.HandleFunc("POST /api/v1/users/register", userHandler.Register)
-		mux.HandleFunc("POST /api/v1/users/login", userHandler.Login)
-		mux.Handle("GET /api/v1/users/me", auth(http.HandlerFunc(userHandler.Me)))
-		mux.Handle("GET /api/v1/users", admin(userHandler.List))
-		mux.Handle("GET /api/v1/users/{id}", admin(userHandler.GetByID))
-
-		// generated resource registrations
-	}
-
-	return mwx.Chain(
-		mux,
-		mwx.CORS(mwx.WithAllowedOrigins(cfg.Origins()...), mwx.WithStrictPreflight(true)),
-	)
+	jwtSecret := cfg.JWTSecret.Reveal()
+	return NewRouter(db, jwtSecret)
 }
 
-func healthHandler(db *sql.DB, env string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// NewRouter configures all HTTP endpoints and returns the wrapped handler.
+func NewRouter(db *sql.DB, jwtSecret string) http.Handler {
+	mux := http.NewServeMux()
+
+	// 1. Health & Readiness Check
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if db == nil {
 			response.Error(w, http.StatusServiceUnavailable, "database unavailable")
 			return
 		}
 		start := time.Now()
-		if _, err := dbx.HealthCheck(r.Context(), db); err != nil {
-			slog.Warn("health check failed", "error", err)
-			response.Error(w, http.StatusServiceUnavailable, "database unavailable")
+		if err := db.PingContext(r.Context()); err != nil {
+			response.Error(w, http.StatusServiceUnavailable, "database ping failed")
 			return
 		}
-		response.Success(w, "server is ready", map[string]any{
+		response.Success(w, "API is healthy and operational", map[string]any{
 			"status":        "healthy",
 			"uptime":        time.Since(startTime).Round(time.Second).String(),
-			"database":      "connected",
 			"db_latency_ms": time.Since(start).Milliseconds(),
-			"environment":   env,
 		})
+	})
+
+	// 2. Register Feature Sub-Routes (ShopSilo Style)
+	if db != nil {
+		registerUserRoutes(mux, db, jwtSecret)
 	}
+
+	return mux
+}
+
+// registerUserRoutes registers user domain endpoints.
+func registerUserRoutes(mux *http.ServeMux, db *sql.DB, jwtSecret string) {
+	userRepo := repository.NewUserRepository(db)
+	userSvc := service.NewUserService(userRepo, jwtSecret)
+	userHandler := handler.NewUserHandler(userSvc)
+
+	auth := middleware.RequireAuth(jwtSecret)
+
+	// Public routes
+	mux.HandleFunc("POST /api/v1/users/register", userHandler.Register)
+	mux.HandleFunc("POST /api/v1/users/login", userHandler.Login)
+
+	// Protected routes
+	mux.Handle("GET /api/v1/users/me", auth(http.HandlerFunc(userHandler.Me)))
+	mux.Handle("GET /api/v1/users", auth(http.HandlerFunc(userHandler.List)))
+	mux.Handle("GET /api/v1/users/export/pdf", auth(http.HandlerFunc(userHandler.ExportPDF)))
+	mux.Handle("GET /api/v1/users/{id}", auth(http.HandlerFunc(userHandler.GetByID)))
 }

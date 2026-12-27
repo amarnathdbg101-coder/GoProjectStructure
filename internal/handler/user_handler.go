@@ -12,6 +12,7 @@ import (
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/middleware"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/response"
 	"github.com/amarnathdbg101-coder/GoProjectStructure/pkg/validator"
+	"github.com/amarnathdbg101-coder/gox/docx"
 )
 
 type UserHandler struct {
@@ -119,6 +120,45 @@ func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 		"items": users,
 		"total": total,
 	})
+}
+
+// ExportPDF generates a vector PDF report of users using gox/docx.
+func (h *UserHandler) ExportPDF(w http.ResponseWriter, r *http.Request) {
+	users, _, err := h.svc.List(r.Context(), 1, 100)
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "Failed to fetch users for PDF export")
+		return
+	}
+
+	pdf := docx.NewPDF()
+	pdf.SetFont(docx.FontHelveticaBold)
+	pdf.SetFontSize(18)
+	pdf.SetTextColor(37, 99, 235)
+	pdf.DrawText(50, 40, "Users Report")
+
+	pdf.SetFont(docx.FontHelvetica)
+	pdf.SetFontSize(10)
+	pdf.SetTextColor(0, 0, 0)
+	pdf.DrawLine(50, 55, 550, 55)
+
+	headers := []string{"ID", "Email", "Full Name", "Role"}
+	rows := make([][]string, len(users))
+	for i, u := range users {
+		rows[i] = []string{
+			fmt.Sprintf("%d", u.ID),
+			u.Email,
+			u.FullName,
+			u.Role,
+		}
+	}
+
+	pdf.DrawTable(50, 70, headers, rows, []float64{50, 200, 150, 100})
+	pdf.DrawPageNumbers()
+
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"users_report.pdf\"")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pdf.Bytes())
 }
 
 func writeValidationError(w http.ResponseWriter, err error) bool {
