@@ -7,9 +7,11 @@ tasks:
       - go run .
 
   new:
-    desc: "Scaffold a new resource (e.g. task new Product or task new name=Product)"
+    desc: "Scaffold a new resource (e.g. task new -- Product OR task new name=Product)"
+    vars:
+      NAME: '{{default .CLI_ARGS .name}}'
     cmds:
-      - powershell -NoProfile -File ./scripts/new-resource.ps1 "{{default .CLI_ARGS .name}}"
+      - powershell -NoProfile -File ./scripts/new-resource.ps1 "{{.NAME}}"
 
   migrate:up:
     desc: "Run pending migrations"

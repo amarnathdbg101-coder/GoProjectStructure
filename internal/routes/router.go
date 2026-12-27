@@ -47,6 +47,7 @@ func NewRouter(db *sql.DB, jwtSecret string) http.Handler {
 	// 2. Register Feature Sub-Routes (ShopSilo Style)
 	if db != nil {
 		registerUserRoutes(mux, db, jwtSecret)
+		// generated resource registrations
 	}
 
 	return mux
